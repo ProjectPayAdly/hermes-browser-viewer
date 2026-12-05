@@ -487,6 +487,50 @@ class ViewerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await hub.http.close()
 
+    async def test_back_and_forward_walk_the_history_and_stop_at_either_end(self):
+        import bv_server
+        hub = bv_server.Hub("x", "http://127.0.0.1:1")
+        fired = []
+        history = {"currentIndex": 1, "entries": [{"id": 10}, {"id": 11}, {"id": 12}]}
+
+        async def fire(method, sid=None, **params):
+            fired.append((method, params))
+
+        async def call(method, sid=None, **params):
+            self.assertEqual(method, "Page.getNavigationHistory")
+            return history
+        hub.fire, hub.call = fire, call
+
+        class C:
+            view = "single"
+
+            def __init__(self):
+                self._main_at = time.monotonic() - 5
+
+            def main_tid(self):
+                return "T"
+        st = bv_server.Stream(hub, "T")
+        st.sid, st.level = "S", "med"
+        hub.streams["T"] = st
+        c = C()
+        try:
+            await hub.handle_input(c, {"t": "back", "tab": "T"})
+            await hub.handle_input(c, {"t": "forward", "tab": "T"})
+            self.assertEqual(fired, [("Page.navigateToHistoryEntry", {"entryId": 10}),
+                                     ("Page.navigateToHistoryEntry", {"entryId": 12})])
+            fired.clear()
+            history["currentIndex"] = 0
+            await hub.handle_input(c, {"t": "back", "tab": "T"})
+            history["currentIndex"] = 2
+            await hub.handle_input(c, {"t": "forward", "tab": "T"})
+            self.assertEqual(fired, [], "nothing to go back or forward to")
+            c._main_at = time.monotonic()
+            history["currentIndex"] = 1
+            await hub.handle_input(c, {"t": "back", "tab": "T"})
+            self.assertEqual(fired, [], "a Back meant for the previous page must not hit the new one")
+        finally:
+            await hub.http.close()
+
     async def test_security_headers_on_pages_and_errors(self):
         async with aiohttp.ClientSession() as s:
             for path in ("/", "/api/stats", "/healthz"):

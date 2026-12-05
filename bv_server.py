@@ -618,7 +618,7 @@ class Hub:
             return
         t, sid = m.get("t"), st.sid
         quiet = time.monotonic() - c._main_at < INPUT_QUIET
-        if quiet and (t in ("key", "text", "reload") or (t == "mouse" and m.get("type") in ("mousePressed", "mouseReleased"))):
+        if quiet and (t in ("key", "text", "reload", "back", "forward") or (t == "mouse" and m.get("type") in ("mousePressed", "mouseReleased"))):
             return      # the window just switched tabs by itself: what the user typed was meant for the previous page
         if t == "mouse" and m.get("type") in ("mousePressed", "mouseReleased", "mouseMoved", "mouseWheel"):
             p: Dict[str, Any] = dict(type=m["type"], x=num(m.get("x")), y=num(m.get("y")))
@@ -647,6 +647,15 @@ class Hub:
             await self.fire("Input.insertText", sid, text=m["text"][:2000])
         elif t == "reload":
             await self.fire("Page.reload", sid)
+        elif t in ("back", "forward"):
+            # what the browser's own Back/Forward buttons do; nothing at either end of the history
+            try:
+                h = await self.call("Page.getNavigationHistory", sid)
+            except Exception:
+                return
+            i, entries = int(h.get("currentIndex", 0)) + (-1 if t == "back" else 1), h.get("entries") or []
+            if 0 <= i < len(entries):
+                await self.fire("Page.navigateToHistoryEntry", sid, entryId=entries[i]["id"])
         elif t == "focus":
             asyncio.create_task(self._report_focus(c, tid, sid))
 
@@ -887,7 +896,7 @@ async def ws_handler(request: web.Request) -> web.StreamResponse:
                 client.note_main(False)
                 hub.replay(client)
                 hub.dirty.set()
-            elif t in ("mouse", "key", "text", "reload", "focus"):
+            elif t in ("mouse", "key", "text", "reload", "back", "forward", "focus"):
                 await hub.handle_input(client, m)
     finally:
         hub.clients.discard(client)
